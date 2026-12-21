@@ -130,7 +130,8 @@ function levenshtein(a: string, b: string): number {
 
 /**
  * Mermaid strips front matter, directives and comments before it counts
- * lines. Strip the same things (preprocessDiagram in mermaid 11) while
+ * lines, and its flowchart parser drops blank lines after a "}". Strip the
+ * same things (preprocessDiagram and flowDiagram in mermaid 11) while
  * remembering which line each character came from, to turn the parser's line
  * into a line of the source. The parser reports an unexpected end of input
  * one past the last line; that becomes the last line with content.
@@ -143,11 +144,14 @@ function sourceLine(source: string, parserLine: number): number {
 		text[i] === "\n" ? line++ : line,
 	);
 
+	const flowchart = /^\s*(?:graph|flowchart)\b/m.test(text);
+
 	for (const stripped of [
 		/^-{3}\s*[\n\r](.*?)[\n\r]-{3}\s*[\n\r]+/s,
 		/%{2}{\s*(?:(\w+)\s*:|(\w+))\s*(?:(\w+)|((?:(?!}%{2}).|\r?\n)*))?\s*(?:}%{2})?/gi,
 		/^\s*%%(?!{)[^\n]+\n?/gm,
 		/^\s+/,
+		...(flowchart ? [/(?<=})\s+(?=\n)/g] : []),
 	]) {
 		const kept: number[] = [];
 		text = text.replace(stripped, (match, ...rest) => {

@@ -77,35 +77,103 @@ markdown.core.ruler.enableOnly(["normalize", "block"]);
  * Fences are read by a CommonMark parser, so backtick and tilde fences,
  * fences in lists and quotes, and a fence left open at the end of the file
  * are all found, and a mermaid example nested inside a longer outer fence is
- * documentation, not a block. The fence's language is the text up to the
- * first space, comma or brace: `mermaid title` and `mermaid{theme=dark}`
- * match "mermaid", `mermaidjs` does not.
+ * documentation, not a block. What the parser leaves is searched for fences
+ * indented too far for CommonMark, which MkDocs admonitions and tabs and MDX
+ * components render.
+ *
+ * The fence's language is its first word, or that word up to a comma or
+ * brace: `mermaid title` and `mermaid{theme=dark}` match "mermaid",
+ * `mermaidjs` does not.
  */
 export function extractMermaidBlocks(
 	content: string,
 	fences: readonly string[] = DEFAULT_FENCES,
 ): MermaidBlock[] {
-	const blocks: MermaidBlock[] = [];
+	const source = content.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
+	const found: RawFence[] = [];
+	const lines: Array<string | undefined> = source.split("\n");
 
-	for (const token of markdown.parse(content, {})) {
-		if (token.type !== "fence" || token.map === null) {
-			continue;
+	for (const token of markdown.parse(source, {})) {
+		if (token.type === "fence" && token.map !== null) {
+			found.push({
+				info: token.info,
+				content: token.content,
+				line: token.map[0],
+			});
+			lines.fill(undefined, token.map[0], token.map[1]);
 		}
-		const fence = token.info.trim().match(/^[^\s,{]+/)?.[0];
-		if (fence === undefined || !fences.includes(fence)) {
-			continue;
+	}
+	found.push(...indentedFences(lines));
+	found.sort((a, b) => a.line - b.line);
+
+	return found.flatMap(({ info, content: code, line }) => {
+		const word = info.trim().split(/\s/)[0] ?? "";
+		const fence = [word, word.split(/[,{]/)[0]].find(
+			(name) => name !== undefined && name !== "" && fences.includes(name),
+		);
+		if (fence === undefined) {
+			return [];
 		}
 		const leadingBlankLines =
-			token.content.match(/^(?:[^\S\n]*\n)*/)?.[0].split("\n").length ?? 1;
-		blocks.push({
-			code: token.content.trim(),
-			// map is 0-indexed and starts at the fence's own line
-			startLine: token.map[0] + 1 + leadingBlankLines,
-			fence,
-		});
+			(code.match(/^(?:[^\S\n]*\n)*/)?.[0].split("\n").length ?? 1) - 1;
+		// `line` is 0-indexed and the fence's own; the diagram starts below it
+		return [
+			{ code: code.trim(), startLine: line + 2 + leadingBlankLines, fence },
+		];
+	});
+}
+
+interface RawFence {
+	info: string;
+	content: string;
+	/** 0-indexed line of the opening fence. */
+	line: number;
+}
+
+/**
+ * Fences in the lines the parser left (undefined marks a line it used). One
+ * ends at its closing fence or at the first line indented less than it, so a
+ * lone indented marker hides nothing after it.
+ */
+function indentedFences(lines: Array<string | undefined>): RawFence[] {
+	const found: RawFence[] = [];
+
+	for (let i = 0; i < lines.length; i++) {
+		const [, indent, marker, info] =
+			lines[i]?.match(/^([ \t]*)(`{3,}|~{3,})(.*)$/) ?? [];
+		if (indent === undefined || marker === undefined || info === undefined) {
+			continue;
+		}
+		if (marker[0] === "`" && info.includes("`")) {
+			continue;
+		}
+
+		const body: string[] = [];
+		let next = i + 1;
+		for (; next < lines.length; next++) {
+			const line = lines[next];
+			if (line === undefined) {
+				break;
+			}
+			if (line.trim() !== "" && !line.startsWith(indent)) {
+				break;
+			}
+			const text = line.slice(indent.length);
+			const closing = text.trim();
+			if (
+				closing.length >= marker.length &&
+				closing === marker[0]?.repeat(closing.length)
+			) {
+				next++;
+				break;
+			}
+			body.push(text);
+		}
+		found.push({ info, content: body.join("\n"), line: i });
+		i = next - 1;
 	}
 
-	return blocks;
+	return found;
 }
 
 /** Read text as UTF-8, or as UTF-16 when a byte-order mark says so. */

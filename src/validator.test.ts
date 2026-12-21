@@ -324,6 +324,7 @@ test("finds and validates blocks in a file with Windows line endings", async () 
 
 describe("fences a line-by-line scan gets wrong", () => {
 	const live = "```mermaid\ngraph TD\n  A --> -->\n```\n";
+	const indented = live.replace(/^(?=.)/gm, "    ");
 	const cases: Record<string, string> = {
 		"after a tilde block holding a lone backtick fence": `~~~\n\`\`\`\n~~~\n\n${live}`,
 		"after an indented code line that looks like a fence": `text\n\n    \`\`\`js\n\n${live}`,
@@ -333,6 +334,13 @@ describe("fences a line-by-line scan gets wrong", () => {
 		"on a list marker's line": `- ${live.replace(/\n(?=.)/g, "\n  ")}`,
 		"left open at the end of the file": live.replace(/```\n$/, ""),
 		"directly inside an HTML tag": `<details>\n${live}</details>\n`,
+		"in an MkDocs admonition": `!!! note\n\n${indented}`,
+		"in an MkDocs admonition, no blank line": `!!! note\n${indented}`,
+		"in an admonition, with a blank line in the diagram": `!!! note\n${indented.replace("graph TD\n", "graph TD\n\n")}`,
+		"in an MkDocs tab": `=== "Tab"\n\n${indented}`,
+		"in nested MDX components": `<Tabs>\n  <TabItem value="a">\n\n${indented}\n  </TabItem>\n</Tabs>\n`,
+		"after a byte-order mark": `\uFEFF${live}`,
+		"twelve list levels down": `${Array.from({ length: 12 }, (_, i) => `${"  ".repeat(i)}- x\n`).join("")}\n${live.replace(/^(?=.)/gm, " ".repeat(24))}`,
 		"with attributes": live.replace("mermaid", "mermaid{theme=dark}"),
 	};
 	for (const [name, content] of Object.entries(cases)) {
@@ -352,6 +360,8 @@ describe("error lines count what mermaid strips", () => {
 		"an indented comment after a blank line":
 			"graph TD\n  X --> Y\n\n  %% c\n  A --> BAD --> -->",
 		directive: '%%{init: {"theme":"dark"}}%%\ngraph TD\n  A --> BAD --> -->',
+		"a blank line after a decision node":
+			"flowchart TD\n  A --> B{ok?}\n\n  B --> C{x}\n\n  A --> BAD --> -->",
 		"leading blank lines": "\n\ngraph TD\n  A --> BAD --> -->",
 		"Windows line endings": "%% one\r\ngraph TD\r\n  A --> BAD --> -->",
 	};
@@ -366,4 +376,27 @@ describe("error lines count what mermaid strips", () => {
 			});
 		}
 	}
+});
+
+test("a mermaid example in an indented longer fence is documentation", () => {
+	expect(
+		extractMermaidBlocks(
+			"!!! note\n\n    ````markdown\n    ```mermaid\n    x\n    ```\n    ````\n",
+		),
+	).toEqual([]);
+});
+
+test("a fence name in braces matches when asked for", () => {
+	const content = "```{mermaid}\ngraph TD\n```\n";
+	expect(extractMermaidBlocks(content, ["{mermaid}"]).length).toBe(1);
+	expect(extractMermaidBlocks(content).length).toBe(0);
+});
+
+test("blocks report the line of their first content line, in file order", () => {
+	const content =
+		"!!! note\n    ```mermaid\n    graph TD\n    ```\n\n```mermaid\n\ngraph LR\n```\n";
+	expect(extractMermaidBlocks(content)).toEqual([
+		{ code: "graph TD", startLine: 3, fence: "mermaid" },
+		{ code: "graph LR", startLine: 8, fence: "mermaid" },
+	]);
 });

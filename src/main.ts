@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { readFile, stat } from "node:fs/promises";
+import { readFile, realpath, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { text as readStreamText } from "node:stream/consumers";
 import { glob } from "glob";
@@ -165,7 +165,7 @@ async function main(): Promise<number> {
 		} else if (inputStat.isDirectory()) {
 			collected.push(
 				...(await glob("**/*.{md,mmd,mermaid,markdown,mdx}", {
-					cwd: input,
+					cwd: await realpath(input),
 					nodir: true,
 				}).then((found) => found.map((file) => join(input, file)))),
 			);

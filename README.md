@@ -261,6 +261,7 @@ tag. `.github/workflows/publish-npm.yml` checks, tests and publishes it.
   follow), so `mermaidjs` fences are no longer validated.
 - Directories work as arguments again on current Bun.
 - Tilde fences, fences in quotes and fences left open are validated.
+- Error lines are lines of the file, also after front matter and comments.
 - UTF-16 files with a byte-order mark are read correctly.
 - A mermaid example nested inside a longer fence is no longer validated.
 - `kroki-mermaid` fences are validated, and `--fence <name>` adds others.

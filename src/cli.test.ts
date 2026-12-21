@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -303,6 +303,17 @@ describe("CLI: files that used to be skipped or misread", () => {
 		"scans a directory whose name holds glob characters",
 		async () => {
 			const run = await runCli([join(dir, "[slug]")]);
+			expect(run.exitCode).toBe(1);
+			expect(run.stdout).toContain("1 invalid");
+		},
+		CLI_TIMEOUT,
+	);
+
+	test(
+		"scans a directory given by a symbolic link",
+		async () => {
+			await symlink(join(dir, "[slug]"), join(dir, "link"));
+			const run = await runCli([join(dir, "link")]);
 			expect(run.exitCode).toBe(1);
 			expect(run.stdout).toContain("1 invalid");
 		},
