@@ -21,7 +21,7 @@ npm install -g @zabaca/mermaid-validate
 bun add -g @zabaca/mermaid-validate
 ```
 
-Runs on Node.js >=18 or Bun — no Bun installation required to use the published package.
+Runs on Node.js 20 or 22 and later, or on Bun — no Bun installation required to use the published package.
 
 ## Usage
 
@@ -238,6 +238,25 @@ bun install
 bun test          # run the full suite
 bun run check     # tsc --noEmit + biome
 ```
+
+### Releasing
+
+Bump `version` in `package.json` on `main`, then push a matching `v<version>`
+tag. `.github/workflows/publish-npm.yml` checks, tests and publishes it.
+
+## Changes in 2.0.0
+
+- **Breaking:** in `--json` output and the programmatic API, `error` is an
+  object (`message`, `raw`, `lines`, `recommendations`), no longer a string.
+- **Breaking:** unknown options are errors, and `-` (stdin) cannot be combined
+  with other paths.
+- Every path given is validated, not only the first.
+- A mermaid example nested inside a longer fence is no longer validated.
+- `kroki-mermaid` fences are validated, and `--fence <name>` adds others.
+- Runs on Node.js without Bun, and the programmatic API ships with its types.
+
+Thanks to [Lewis Cowles](https://github.com/lewiscowles-netizen), who wrote
+these changes.
 
 ## License
 

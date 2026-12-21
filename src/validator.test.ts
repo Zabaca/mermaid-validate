@@ -313,3 +313,11 @@ describe("validateMmdFile", () => {
 		expect(result.blockIndex).toBe(1);
 	});
 });
+
+test("finds and validates blocks in a file with Windows line endings", async () => {
+	const blocks = extractMermaidBlocks(
+		"```mermaid\r\ngraph TD\r\n  A --> B\r\n```\r\n",
+	);
+	expect(blocks.length).toBe(1);
+	expect((await validateDiagram(blocks[0].code)).valid).toBe(true);
+});

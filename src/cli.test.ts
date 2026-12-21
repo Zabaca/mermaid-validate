@@ -265,3 +265,18 @@ describe("CLI: --fence", () => {
 		CLI_TIMEOUT,
 	);
 });
+
+describe("CLI: stdin with other paths", () => {
+	test(
+		"refuses to combine - with files instead of ignoring the files",
+		async () => {
+			const run = await runCli(
+				["-", "examples/broken-diagram.md"],
+				"graph TD; A-->B",
+			);
+			expect(run.exitCode).toBe(1);
+			expect(run.stderr).toContain("cannot be combined with other paths");
+		},
+		CLI_TIMEOUT,
+	);
+});

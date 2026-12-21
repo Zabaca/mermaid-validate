@@ -123,6 +123,9 @@ async function main() {
 
 	// Handle stdin
 	if (paths.includes("-")) {
+		if (paths.length > 1) {
+			throw new Error('"-" (stdin) cannot be combined with other paths');
+		}
 		const stdin = await readStreamText(process.stdin);
 		const result = await validateDiagram(stdin);
 
