@@ -340,6 +340,7 @@ describe("fences a line-by-line scan gets wrong", () => {
 		"in an MkDocs tab": `=== "Tab"\n\n${indented}`,
 		"in nested MDX components": `<Tabs>\n  <TabItem value="a">\n\n${indented}\n  </TabItem>\n</Tabs>\n`,
 		"after a byte-order mark": `\uFEFF${live}`,
+		"after an indented fence closed further left": `<A>\n\n      \`\`\`js\n      x\n    \`\`\`\n\n${indented}\n</A>\n`,
 		"twelve list levels down": `${Array.from({ length: 12 }, (_, i) => `${"  ".repeat(i)}- x\n`).join("")}\n${live.replace(/^(?=.)/gm, " ".repeat(24))}`,
 		"with attributes": live.replace("mermaid", "mermaid{theme=dark}"),
 	};

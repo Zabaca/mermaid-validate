@@ -155,11 +155,7 @@ function indentedFences(lines: Array<string | undefined>): RawFence[] {
 			if (line === undefined) {
 				break;
 			}
-			if (line.trim() !== "" && !line.startsWith(indent)) {
-				break;
-			}
-			const text = line.slice(indent.length);
-			const closing = text.trim();
+			const closing = line.trim();
 			if (
 				closing.length >= marker.length &&
 				closing === marker[0]?.repeat(closing.length)
@@ -167,7 +163,10 @@ function indentedFences(lines: Array<string | undefined>): RawFence[] {
 				next++;
 				break;
 			}
-			body.push(text);
+			if (closing !== "" && !line.startsWith(indent)) {
+				break;
+			}
+			body.push(line.slice(indent.length));
 		}
 		found.push({ info, content: body.join("\n"), line: i });
 		i = next - 1;
