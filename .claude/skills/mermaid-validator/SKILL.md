@@ -7,6 +7,8 @@ description: Validate Mermaid diagram syntax in markdown files using the @zabaca
 
 Validates Mermaid diagram syntax using the official mermaid parser via `@zabaca/mermaid-validate`.
 
+Both ` ```mermaid ` and ` ```kroki-mermaid ` fences (the Backstage/Kroki convention) are validated by default. Other fence prefixes can be added with `--fence <name>`.
+
 ## When to Use
 
 **ALWAYS use this skill after:**
@@ -71,14 +73,20 @@ Summary: 2 valid, 0 invalid
   ...A[Function uuid() here]
   ----------------------^
   Expecting 'SQE', 'DOUBLECIRCLEEND'...
+  hint: Wrap the label in double quotes — an unquoted "(" starts a new shape: A["Function uuid() here"]
 
 Summary: 0 valid, 1 invalid
 ```
 
+With `--json`, each failing block carries a structured error — `message`,
+`raw` parser output, `lines` (`lines.file` is the absolute line in the
+markdown file), and `recommendations` with likely fixes — so results can be
+consumed programmatically without parsing the text output.
+
 ## Common Fixes
 
 ### Parentheses in Labels
-```mermaid
+```text
 # Wrong - unquoted parentheses
 A[Function uuid() call]
 
@@ -86,24 +94,35 @@ A[Function uuid() call]
 A["Function uuid() call"]
 ```
 
-### HTML Tags in Labels
-```mermaid
-# Wrong - HTML tags
-A[Text<br/>More text]
+### Pipes in Labels
+```text
+# Wrong - a bare pipe starts an edge label
+A[option a|option b]
 
-# Correct - use quoted multiline
-A["Text
-More text"]
+# Correct - use quotes
+A["option a|option b"]
 ```
 
-### Special Characters
-```mermaid
-# Wrong - unescaped special chars
-A[Node → Target]
+### Dangling Arrows
+```text
+# Wrong - the first arrow has no target
+A --> --> B
 
-# Correct - use quotes or escape
-A["Node to Target"]
+# Correct - every arrow connects two nodes
+A --> B
 ```
+
+### Misspelled Diagram Types
+```text
+# Wrong - "sequenceDiagam" is not a diagram type
+sequenceDiagam
+
+# Correct
+sequenceDiagram
+```
+
+Note: `<br/>` tags and unicode characters like `→` in labels are **valid** in
+mermaid 11 — no need to rewrite them.
 
 ## Exit Codes
 
