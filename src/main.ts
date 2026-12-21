@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { readFile, stat } from "node:fs/promises";
+import { join } from "node:path";
 import { text as readStreamText } from "node:stream/consumers";
 import { glob } from "glob";
 import {
@@ -8,7 +9,7 @@ import {
 	validateDiagram,
 	validateFile,
 	validateMmdFile,
-} from "./validator";
+} from "./validator.js";
 
 const RED = "\x1b[31m";
 const GREEN = "\x1b[32m";
@@ -88,7 +89,9 @@ function printErrorLines(error: DiagnosticError | undefined) {
 	if (error === undefined) {
 		return;
 	}
-	for (const line of error.raw.split("\n").slice(0, MAX_ERROR_LINES)) {
+	const [, ...rest] = error.raw.split("\n");
+	console.log(`  ${error.message}${rest.length > 0 ? ":" : ""}`);
+	for (const line of rest.slice(0, MAX_ERROR_LINES - 1)) {
 		console.log(`  ${line}`);
 	}
 	for (const recommendation of error.recommendations) {
@@ -96,12 +99,13 @@ function printErrorLines(error: DiagnosticError | undefined) {
 	}
 }
 
-async function main() {
+/** Returns the exit code. */
+async function main(): Promise<number> {
 	const args = process.argv.slice(2);
 
 	if (args.length === 0 || args.includes("-h") || args.includes("--help")) {
 		printUsage();
-		process.exit(0);
+		return 0;
 	}
 
 	if (args.includes("-v") || args.includes("--version")) {
@@ -111,14 +115,14 @@ async function main() {
 		);
 		const pkg = JSON.parse(pkgText) as { version: string };
 		console.log(pkg.version);
-		process.exit(0);
+		return 0;
 	}
 
 	const { quiet, jsonOutput, fences, paths } = parseArgs(args);
 
 	if (paths.length === 0) {
 		console.error(`${RED}Error: No file or directory specified${RESET}`);
-		process.exit(1);
+		return 1;
 	}
 
 	// Handle stdin
@@ -140,7 +144,7 @@ async function main() {
 			printErrorLines(result.error);
 		}
 
-		process.exit(result.valid ? 0 : 1);
+		return result.valid ? 0 : 1;
 	}
 
 	const collected: string[] = [];
@@ -155,14 +159,15 @@ async function main() {
 				console.error(
 					`${RED}Error: File or directory not found: ${input}${RESET}`,
 				);
-				process.exit(1);
+				return 1;
 			}
 			collected.push(...matched);
 		} else if (inputStat.isDirectory()) {
 			collected.push(
-				...(await glob(`${input}/**/*.{md,mmd,markdown,mdx}`, {
+				...(await glob("**/*.{md,mmd,mermaid,markdown,mdx}", {
+					cwd: input,
 					nodir: true,
-				})),
+				}).then((found) => found.map((file) => join(input, file)))),
 			);
 		} else {
 			collected.push(input);
@@ -171,9 +176,9 @@ async function main() {
 
 	const files = [...new Set(collected)];
 
-	if (files.length === 0) {
+	if (files.length === 0 && !jsonOutput) {
 		console.log(`${YELLOW}No markdown files found${RESET}`);
-		process.exit(0);
+		return 0;
 	}
 
 	let totalValid = 0;
@@ -263,11 +268,19 @@ async function main() {
 		);
 	}
 
-	process.exit(totalInvalid > 0 ? 1 : 0);
+	return totalInvalid > 0 ? 1 : 0;
 }
 
-main().catch((e: unknown) => {
+// Nothing reads the rest once a pipe closes (`| head`).
+process.stdout.on("error", () => process.exit(1));
+
+const exitCode = await main().catch((e: unknown) => {
 	const message = e instanceof Error ? e.message : String(e);
 	console.error(`${RED}Error: ${message}${RESET}`);
-	process.exit(1);
+	return 1;
+});
+
+// Exit only once piped output is written: Node.js drops what is still queued.
+process.stdout.write("", () => {
+	process.stderr.write("", () => process.exit(exitCode));
 });

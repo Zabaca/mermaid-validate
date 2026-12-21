@@ -21,7 +21,7 @@ npm install -g @zabaca/mermaid-validate
 bun add -g @zabaca/mermaid-validate
 ```
 
-Runs on Node.js 20 or 22 and later, or on Bun — no Bun installation required to use the published package.
+Runs on Node.js 20 or 22 and later, or on Bun; no Bun installation required to use the published package.
 
 ## Usage
 
@@ -108,7 +108,8 @@ file is invalid on purpose; it doubles as a fixture for the acceptance tests.
 `--json` emits one result per block with a structured error: a one-line
 `message`, the verbatim parser output in `raw`, `lines` locating the problem,
 and `recommendations` with likely fixes. In a large document this is what you
-want: `lines.file` is the **absolute line in the markdown file**, so you (or
+want: `lines.file` is the **absolute line in the markdown file**, counting
+front matter, directives and comments that mermaid skips in `raw`, so you (or
 an agent, or your editor tooling) can jump straight to the failing line
 instead of hunting through hundreds of lines for the right block.
 
@@ -167,6 +168,8 @@ the same error object: `{ "valid": false, "error": { ... } }`.
 
 ### Programmatic API
 
+The package is ESM only: use `import`, not `require()`.
+
 ```typescript
 import { validateDiagram, validateFile, extractMermaidBlocks, DEFAULT_FENCES } from "@zabaca/mermaid-validate";
 
@@ -207,8 +210,11 @@ const custom = extractMermaidBlocks(markdownContent, [
 
 ## Exit Codes
 
-- `0` - All diagrams valid
-- `1` - One or more diagrams invalid
+- `0` - All diagrams valid, or no diagrams found
+- `1` - One or more diagrams invalid, or a usage error
+
+A directory is scanned for `.md`, `.mdx`, `.markdown`, `.mmd` and `.mermaid`
+files, except in folders whose name starts with a dot; name those directly.
 
 ## Supported Diagram Types
 
@@ -251,6 +257,11 @@ tag. `.github/workflows/publish-npm.yml` checks, tests and publishes it.
 - **Breaking:** unknown options are errors, and `-` (stdin) cannot be combined
   with other paths.
 - Every path given is validated, not only the first.
+- **Breaking:** the fence's language must be exactly `mermaid` (attributes may
+  follow), so `mermaidjs` fences are no longer validated.
+- Directories work as arguments again on current Bun.
+- Tilde fences, fences in quotes and fences left open are validated.
+- UTF-16 files with a byte-order mark are read correctly.
 - A mermaid example nested inside a longer fence is no longer validated.
 - `kroki-mermaid` fences are validated, and `--fence <name>` adds others.
 - Runs on Node.js without Bun, and the programmatic API ships with its types.

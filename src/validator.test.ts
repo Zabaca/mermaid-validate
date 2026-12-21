@@ -4,7 +4,7 @@ import {
 	validateDiagram,
 	validateFile,
 	validateMmdFile,
-} from "./validator";
+} from "./validator.js";
 
 const examplePath = (name: string) =>
 	new URL(`../examples/${name}`, import.meta.url).pathname;
@@ -208,13 +208,13 @@ graph TD
 		expect(blocks[0].fence).toBe("backstage-mermaid");
 	});
 
-	test("should ignore an unterminated block", () => {
+	test("should read an unterminated block to the end of the file", () => {
 		const content = `\`\`\`mermaid
 graph TD
     A --> B`;
 
 		const blocks = extractMermaidBlocks(content);
-		expect(blocks.length).toBe(0);
+		expect(blocks.length).toBe(1);
 	});
 
 	test("should ignore mermaid fences nested inside a longer outer fence", () => {
@@ -320,4 +320,50 @@ test("finds and validates blocks in a file with Windows line endings", async () 
 	);
 	expect(blocks.length).toBe(1);
 	expect((await validateDiagram(blocks[0].code)).valid).toBe(true);
+});
+
+describe("fences a line-by-line scan gets wrong", () => {
+	const live = "```mermaid\ngraph TD\n  A --> -->\n```\n";
+	const cases: Record<string, string> = {
+		"after a tilde block holding a lone backtick fence": `~~~\n\`\`\`\n~~~\n\n${live}`,
+		"after an indented code line that looks like a fence": `text\n\n    \`\`\`js\n\n${live}`,
+		"after a list item with an unclosed fence": `- item\n\n  \`\`\`js\n  x\n\nend\n\n${live}`,
+		"in a tilde fence": live.replaceAll("```", "~~~"),
+		"in a quote": live.replace(/^(?=.)/gm, "> "),
+		"on a list marker's line": `- ${live.replace(/\n(?=.)/g, "\n  ")}`,
+		"left open at the end of the file": live.replace(/```\n$/, ""),
+		"directly inside an HTML tag": `<details>\n${live}</details>\n`,
+		"with attributes": live.replace("mermaid", "mermaid{theme=dark}"),
+	};
+	for (const [name, content] of Object.entries(cases)) {
+		test(name, async () => {
+			const blocks = extractMermaidBlocks(content);
+			expect(blocks.length).toBe(1);
+			expect((await validateDiagram(blocks[0].code)).valid).toBe(false);
+		});
+	}
+});
+
+describe("error lines count what mermaid strips", () => {
+	const cases: Record<string, string> = {
+		"nothing stripped": "graph TD\n  A --> BAD --> -->",
+		"front matter": "---\ntitle: x\n---\ngraph TD\n  A --> BAD --> -->",
+		comments: "%% one\ngraph TD\n%% two\n  A --> BAD --> -->",
+		"an indented comment after a blank line":
+			"graph TD\n  X --> Y\n\n  %% c\n  A --> BAD --> -->",
+		directive: '%%{init: {"theme":"dark"}}%%\ngraph TD\n  A --> BAD --> -->',
+		"leading blank lines": "\n\ngraph TD\n  A --> BAD --> -->",
+		"Windows line endings": "%% one\r\ngraph TD\r\n  A --> BAD --> -->",
+	};
+	for (const [name, body] of Object.entries(cases)) {
+		for (const tail of ["", "\n  C --> D\n"]) {
+			test(`${name}${tail && ", more lines after"}`, async () => {
+				const source = body + tail;
+				const bad = source.split("\n").findIndex((l) => l.includes("BAD")) + 1;
+				const { error } = await validateDiagram(source, 10);
+				expect(error?.lines).toEqual({ diagram: bad, file: bad + 9 });
+				expect(error?.message).toContain(`line ${bad}`);
+			});
+		}
+	}
 });

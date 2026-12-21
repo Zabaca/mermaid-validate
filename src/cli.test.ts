@@ -1,4 +1,7 @@
-import { describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 /**
  * CLI acceptance tests. These spawn the real CLI against the files in
@@ -276,6 +279,42 @@ describe("CLI: stdin with other paths", () => {
 			);
 			expect(run.exitCode).toBe(1);
 			expect(run.stderr).toContain("cannot be combined with other paths");
+		},
+		CLI_TIMEOUT,
+	);
+});
+
+describe("CLI: files that used to be skipped or misread", () => {
+	const broken = "```mermaid\ngraph TD\n  A --> -->\n```\n";
+	let dir: string;
+
+	beforeAll(async () => {
+		dir = await mkdtemp(join(tmpdir(), "mermaid-validate-"));
+		await mkdir(join(dir, "[slug]"));
+		await writeFile(join(dir, "[slug]", "a.md"), broken);
+		await writeFile(
+			join(dir, "utf16.md"),
+			Buffer.from(`\uFEFF${broken}`, "utf16le"),
+		);
+	});
+	afterAll(() => rm(dir, { recursive: true, force: true }));
+
+	test(
+		"scans a directory whose name holds glob characters",
+		async () => {
+			const run = await runCli([join(dir, "[slug]")]);
+			expect(run.exitCode).toBe(1);
+			expect(run.stdout).toContain("1 invalid");
+		},
+		CLI_TIMEOUT,
+	);
+
+	test(
+		"reads UTF-16 files",
+		async () => {
+			const run = await runCli([join(dir, "utf16.md")]);
+			expect(run.exitCode).toBe(1);
+			expect(run.stdout).toContain("1 invalid");
 		},
 		CLI_TIMEOUT,
 	);

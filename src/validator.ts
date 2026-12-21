@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { JSDOM } from "jsdom";
-import { type DiagnosticError, diagnoseError } from "./diagnostics";
+import MarkdownIt from "markdown-it";
+import { type DiagnosticError, diagnoseError } from "./diagnostics.js";
 
 // Setup DOM environment before importing mermaid
 const dom = new JSDOM("<!DOCTYPE html><html><body></body></html>", {
@@ -17,7 +18,7 @@ Object.assign(globalThis, {
 const mermaid = (await import("mermaid")).default;
 mermaid.initialize({ startOnLoad: false });
 
-export type { DiagnosticError } from "./diagnostics";
+export type { DiagnosticError } from "./diagnostics.js";
 
 export interface ValidationResult {
 	valid: boolean;
@@ -61,68 +62,62 @@ export async function validateDiagram(
 		return { valid: true };
 	} catch (e) {
 		const raw = e instanceof Error ? e.message : String(e);
-		return { valid: false, error: diagnoseError(raw, fileStartLine) };
+		return { valid: false, error: diagnoseError(raw, fileStartLine, code) };
 	}
 }
 
-const FENCE_LINE = /^(`{3,})(.*)$/;
+// Raw HTML is read as text, so a fence inside a <details> or an MDX component
+// is still found when no blank line separates them.
+const markdown = new MarkdownIt("commonmark", { html: false });
+markdown.core.ruler.enableOnly(["normalize", "block"]);
 
 /**
  * Extract mermaid blocks from markdown content.
  *
- * A block opens when a fence's language token (the first word after the
- * backticks) matches one of `fences`, so `\`\`\`mermaid title` still matches
- * while `\`\`\`mermaidjs` does not. All backtick fences are tracked
- * CommonMark-style — a fence only closes on a run of at least as many
- * backticks as opened it — so a mermaid example nested inside a longer
- * outer fence (e.g. \`\`\`\`markdown) is documentation, not a block.
+ * Fences are read by a CommonMark parser, so backtick and tilde fences,
+ * fences in lists and quotes, and a fence left open at the end of the file
+ * are all found, and a mermaid example nested inside a longer outer fence is
+ * documentation, not a block. The fence's language is the text up to the
+ * first space, comma or brace: `mermaid title` and `mermaid{theme=dark}`
+ * match "mermaid", `mermaidjs` does not.
  */
 export function extractMermaidBlocks(
 	content: string,
 	fences: readonly string[] = DEFAULT_FENCES,
 ): MermaidBlock[] {
 	const blocks: MermaidBlock[] = [];
-	const lines = content.split("\n");
 
-	let open: { size: number; fence?: string; startLine: number } | null = null;
-	let blockLines: string[] = [];
-
-	for (let i = 0; i < lines.length; i++) {
-		const line = lines[i];
-		const match = line.trim().match(FENCE_LINE);
-
-		if (open === null) {
-			const info = match?.[2]?.trim();
-			// Backtick-fence info strings cannot themselves contain backticks
-			if (match !== null && info !== undefined && !info.includes("`")) {
-				const token = info.split(/\s+/)[0];
-				const isMermaidFence = token !== undefined && fences.includes(token);
-				open = {
-					size: match[1]?.length ?? 3,
-					fence: isMermaidFence ? token : undefined,
-					startLine: i + 2, // 1-indexed first content line
-				};
-				blockLines = [];
-			}
-		} else if (
-			match !== null &&
-			(match[1]?.length ?? 0) >= open.size &&
-			match[2]?.trim() === ""
-		) {
-			if (open.fence !== undefined) {
-				blocks.push({
-					code: blockLines.join("\n").trim(),
-					startLine: open.startLine,
-					fence: open.fence,
-				});
-			}
-			open = null;
-		} else if (open.fence !== undefined) {
-			blockLines.push(line);
+	for (const token of markdown.parse(content, {})) {
+		if (token.type !== "fence" || token.map === null) {
+			continue;
 		}
+		const fence = token.info.trim().match(/^[^\s,{]+/)?.[0];
+		if (fence === undefined || !fences.includes(fence)) {
+			continue;
+		}
+		const leadingBlankLines =
+			token.content.match(/^(?:[^\S\n]*\n)*/)?.[0].split("\n").length ?? 1;
+		blocks.push({
+			code: token.content.trim(),
+			// map is 0-indexed and starts at the fence's own line
+			startLine: token.map[0] + 1 + leadingBlankLines,
+			fence,
+		});
 	}
 
 	return blocks;
+}
+
+/** Read text as UTF-8, or as UTF-16 when a byte-order mark says so. */
+async function readText(filePath: string): Promise<string> {
+	const bytes = await readFile(filePath);
+	const encoding =
+		bytes[0] === 0xff && bytes[1] === 0xfe
+			? "utf-16le"
+			: bytes[0] === 0xfe && bytes[1] === 0xff
+				? "utf-16be"
+				: "utf-8";
+	return new TextDecoder(encoding).decode(bytes);
 }
 
 /**
@@ -132,7 +127,7 @@ export async function validateFile(
 	filePath: string,
 	fences: readonly string[] = DEFAULT_FENCES,
 ): Promise<FileValidationResult> {
-	const content = await readFile(filePath, "utf8");
+	const content = await readText(filePath);
 	const blocks = extractMermaidBlocks(content, fences);
 
 	const results: ValidationResult[] = [];
@@ -165,7 +160,7 @@ export async function validateFile(
 export async function validateMmdFile(
 	filePath: string,
 ): Promise<ValidationResult> {
-	const content = await readFile(filePath, "utf8");
+	const content = await readText(filePath);
 	const result = await validateDiagram(content, 1);
 
 	return {

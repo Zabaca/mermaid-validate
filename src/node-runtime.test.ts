@@ -1,4 +1,7 @@
 import { afterAll, describe, expect, test } from "bun:test";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 /**
  * Proves the *published* CLI runs under plain Node, not just Bun. The
@@ -85,6 +88,20 @@ describe("dist/main.js under plain node", () => {
 		expect(result.exitCode).toBe(1);
 		expect(result.stdout).toContain("test-diagram.md:block1");
 		expect(result.stdout).toContain("broken-diagram.md:block1");
+	});
+
+	test("piped output arrives whole when it is larger than a pipe holds", async () => {
+		const dir = await mkdtemp(join(tmpdir(), "mermaid-validate-"));
+		const file = join(dir, "big.md");
+		await writeFile(
+			file,
+			"```mermaid\ngraph TD\n  A --> -->\n```\n\n".repeat(600),
+		);
+		const result = await run(["node", "dist/main.js", "--json", file]);
+		await rm(dir, { recursive: true, force: true });
+		expect(result.exitCode).toBe(1);
+		expect(result.stdout.length).toBeGreaterThan(200_000);
+		expect(JSON.parse(result.stdout).totalInvalid).toBe(600);
 	});
 
 	test("--json structured errors work when run via `node`", async () => {

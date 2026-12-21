@@ -54,12 +54,14 @@
 	"dependencies": {
 		"glob": "^13.0.0",
 		"jsdom": "^26.0.0",
+		"markdown-it": "^14",
 		"mermaid": "^11.4.1"
 	},
 	"devDependencies": {
 		"@biomejs/biome": "^2.2.6",
 		"@types/bun": "latest",
 		"@types/jsdom": "^21.1.7",
+		"@types/markdown-it": "^14",
 		"esbuild": "^0.28.1",
 		"typescript": "^5.0.0"
 	}

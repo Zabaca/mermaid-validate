@@ -19,6 +19,10 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: the tagged commit is on main
+        run: git merge-base --is-ancestor HEAD origin/main
       - name: the tag names package.json's version
         run: test "$GITHUB_REF_NAME" = "v$(jq -r .version package.json)"
       - uses: oven-sh/setup-bun@v2

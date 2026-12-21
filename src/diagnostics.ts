@@ -2,7 +2,7 @@
  * Turns raw mermaid parser output into a structured, actionable error.
  */
 export interface DiagnosticError {
-	/** One-line summary (the first line of the parser output). */
+	/** One-line summary: the parser output's first line, with `lines.diagram`. */
 	message: string;
 	/** Full parser output, verbatim. */
 	raw: string;
@@ -129,34 +129,79 @@ function levenshtein(a: string, b: string): number {
 }
 
 /**
+ * Mermaid strips front matter, directives and comments before it counts
+ * lines. Strip the same things (preprocessDiagram in mermaid 11) while
+ * remembering which line each character came from, to turn the parser's line
+ * into a line of the source. The parser reports an unexpected end of input
+ * one past the last line; that becomes the last line with content.
+ */
+function sourceLine(source: string, parserLine: number): number {
+	let text = source.replace(/\r\n?/g, "\n");
+	const lastLine = text.trimEnd().split("\n").length;
+	let line = 1;
+	let origins = Array.from({ length: text.length }, (_, i) =>
+		text[i] === "\n" ? line++ : line,
+	);
+
+	for (const stripped of [
+		/^-{3}\s*[\n\r](.*?)[\n\r]-{3}\s*[\n\r]+/s,
+		/%{2}{\s*(?:(\w+)\s*:|(\w+))\s*(?:(\w+)|((?:(?!}%{2}).|\r?\n)*))?\s*(?:}%{2})?/gi,
+		/^\s*%%(?!{)[^\n]+\n?/gm,
+		/^\s+/,
+	]) {
+		const kept: number[] = [];
+		text = text.replace(stripped, (match, ...rest) => {
+			const offset = rest.find((value) => typeof value === "number") as number;
+			for (let i = offset; i < offset + match.length; i++) {
+				origins[i] = 0;
+			}
+			return "";
+		});
+		for (const origin of origins) {
+			if (origin !== 0) {
+				kept.push(origin);
+			}
+		}
+		origins = kept;
+	}
+
+	let start = 0;
+	for (let n = 1; n < parserLine; n++) {
+		const newline = text.indexOf("\n", start);
+		if (newline === -1) {
+			return lastLine;
+		}
+		start = newline + 1;
+	}
+	return Math.min(origins[start] ?? lastLine, lastLine);
+}
+
+/**
  * Build a structured error from raw parser output. `fileStartLine` is the
  * 1-indexed file line of the diagram's first line, when the diagram came
- * from a file.
+ * from a file. With `source`, the diagram's text, lines are lines of that
+ * text; without it they are the parser's own.
  */
 export function diagnoseError(
 	raw: string,
 	fileStartLine?: number,
+	source?: string,
 ): DiagnosticError {
 	const firstLine = raw.split("\n")[0]?.replace(/:$/, "") ?? raw;
 
-	const lineMatch = raw.match(/Parse error on line (\d+)/);
-	const diagramLine =
-		lineMatch?.[1] !== undefined
-			? Number.parseInt(lineMatch[1], 10)
-			: undefined;
-
+	const lineMatch = raw.match(/^(?:Parse|Lexical) error on line (\d+)/);
 	const lines: DiagnosticError["lines"] = {};
-	if (diagramLine !== undefined) {
-		lines.diagram = diagramLine;
+	let message = firstLine;
+
+	if (lineMatch?.[1] !== undefined) {
+		const parserLine = Number.parseInt(lineMatch[1], 10);
+		lines.diagram =
+			source === undefined ? parserLine : sourceLine(source, parserLine);
+		message = firstLine.replace(/line \d+/, `line ${lines.diagram}`);
 	}
 	if (fileStartLine !== undefined) {
-		lines.file = fileStartLine + (diagramLine ?? 1) - 1;
+		lines.file = fileStartLine + (lines.diagram ?? 1) - 1;
 	}
 
-	return {
-		message: firstLine,
-		raw,
-		lines,
-		recommendations: recommendationsFor(raw),
-	};
+	return { message, raw, lines, recommendations: recommendationsFor(raw) };
 }
