@@ -1,5 +1,13 @@
 import { describe, expect, test } from "bun:test";
-import { extractMermaidBlocks, validateDiagram } from "./validator";
+import {
+	extractMermaidBlocks,
+	validateDiagram,
+	validateFile,
+	validateMmdFile,
+} from "./validator";
+
+const examplePath = (name: string) =>
+	new URL(`../examples/${name}`, import.meta.url).pathname;
 
 describe("validateDiagram", () => {
 	test("should validate correct flowchart syntax", async () => {
@@ -20,7 +28,7 @@ describe("validateDiagram", () => {
 		const result = await validateDiagram(`graph TB
     A[Function uuid() here]`);
 		expect(result.valid).toBe(false);
-		expect(result.error).toContain("Parse error");
+		expect(result.error?.raw).toContain("Parse error");
 	});
 
 	test("should validate sequence diagram", async () => {
@@ -43,6 +51,57 @@ describe("validateDiagram", () => {
     A --> --> B`);
 		expect(result.valid).toBe(false);
 	});
+
+	test("should reject an unknown diagram type with an error message", async () => {
+		const result = await validateDiagram(`sequenceDiagam
+    Alice->>Bob: Hello`);
+		expect(result.valid).toBe(false);
+		expect(result.error?.message).toContain("No diagram type detected");
+	});
+});
+
+describe("error diagnostics", () => {
+	test("structures parse errors as message, raw, lines, recommendations", async () => {
+		const result = await validateDiagram(`graph TD
+    A[Function uuid() here] --> B[End]`);
+		expect(result.valid).toBe(false);
+		expect(result.error?.message).toBe("Parse error on line 2");
+		expect(result.error?.raw).toContain("got 'PS'");
+		expect(result.error?.lines.diagram).toBe(2);
+		expect(result.error?.recommendations.length).toBeGreaterThan(0);
+	});
+
+	test("recommends quoting labels that contain parentheses", async () => {
+		const result = await validateDiagram(`graph TD
+    A[Function uuid() here] --> B`);
+		expect(result.error?.recommendations[0]).toContain("double quotes");
+	});
+
+	test("recommends quoting labels that contain pipes", async () => {
+		const result = await validateDiagram(`graph TD
+    A[a|b] --> B`);
+		expect(result.error?.recommendations[0]).toContain("pipe");
+	});
+
+	test("explains dangling arrows", async () => {
+		const result = await validateDiagram(`graph TD
+    A --> --> B`);
+		expect(result.error?.recommendations[0]).toContain("both sides");
+	});
+
+	test("suggests the nearest diagram type for a typo", async () => {
+		const result = await validateDiagram(`sequenceDiagam
+    Alice->>Bob: Hello`);
+		expect(result.error?.recommendations[0]).toContain(
+			'did you mean "sequenceDiagram"',
+		);
+	});
+
+	test("always offers at least one recommendation", async () => {
+		const result = await validateDiagram(`graph TD
+    A[Unclosed --> B`);
+		expect(result.error?.recommendations.length).toBeGreaterThan(0);
+	});
 });
 
 describe("extractMermaidBlocks", () => {
@@ -60,6 +119,7 @@ Some text`;
 		expect(blocks.length).toBe(1);
 		expect(blocks[0].code).toBe("graph TD\n    A --> B");
 		expect(blocks[0].startLine).toBe(4);
+		expect(blocks[0].fence).toBe("mermaid");
 	});
 
 	test("should extract multiple mermaid blocks", () => {
@@ -98,5 +158,158 @@ graph TD
 	test("should handle empty content", () => {
 		const blocks = extractMermaidBlocks("");
 		expect(blocks.length).toBe(0);
+	});
+
+	test("should extract kroki-mermaid blocks by default", () => {
+		const content = `\`\`\`kroki-mermaid
+graph LR
+    A --> B
+\`\`\``;
+
+		const blocks = extractMermaidBlocks(content);
+		expect(blocks.length).toBe(1);
+		expect(blocks[0].fence).toBe("kroki-mermaid");
+		expect(blocks[0].code).toBe("graph LR\n    A --> B");
+	});
+
+	test("should match fences with trailing attributes", () => {
+		const content = `\`\`\`mermaid title="flow"
+graph TD
+    A --> B
+\`\`\``;
+
+		const blocks = extractMermaidBlocks(content);
+		expect(blocks.length).toBe(1);
+	});
+
+	test("should not match fences whose token merely starts with mermaid", () => {
+		const content = `\`\`\`mermaidjs
+graph TD
+    A --> B
+\`\`\``;
+
+		const blocks = extractMermaidBlocks(content);
+		expect(blocks.length).toBe(0);
+	});
+
+	test("should support custom fence lists", () => {
+		const content = `\`\`\`backstage-mermaid
+graph TD
+    A --> B
+\`\`\`
+
+\`\`\`mermaid
+graph TD
+    C --> D
+\`\`\``;
+
+		const blocks = extractMermaidBlocks(content, ["backstage-mermaid"]);
+		expect(blocks.length).toBe(1);
+		expect(blocks[0].fence).toBe("backstage-mermaid");
+	});
+
+	test("should ignore an unterminated block", () => {
+		const content = `\`\`\`mermaid
+graph TD
+    A --> B`;
+
+		const blocks = extractMermaidBlocks(content);
+		expect(blocks.length).toBe(0);
+	});
+
+	test("should ignore mermaid fences nested inside a longer outer fence", () => {
+		const content = `Docs showing a broken example:
+
+\`\`\`\`markdown
+\`\`\`mermaid
+graph TD
+    A[Broken uuid() example] --> B
+\`\`\`
+\`\`\`\`
+
+\`\`\`mermaid
+graph TD
+    A --> B
+\`\`\``;
+
+		const blocks = extractMermaidBlocks(content);
+		expect(blocks.length).toBe(1);
+		expect(blocks[0].code).toBe("graph TD\n    A --> B");
+	});
+
+	test("should extract mermaid blocks opened with four backticks", () => {
+		const content = `\`\`\`\`mermaid
+graph TD
+    A --> B
+\`\`\`\``;
+
+		const blocks = extractMermaidBlocks(content);
+		expect(blocks.length).toBe(1);
+		expect(blocks[0].code).toBe("graph TD\n    A --> B");
+	});
+
+	test("should handle indented fences", () => {
+		const content = `- list item
+
+  \`\`\`mermaid
+  graph TD
+      A --> B
+  \`\`\``;
+
+		const blocks = extractMermaidBlocks(content);
+		expect(blocks.length).toBe(1);
+	});
+});
+
+describe("validateFile", () => {
+	test("should validate every block in a valid example file", async () => {
+		const result = await validateFile(examplePath("test-diagram.md"));
+		expect(result.totalBlocks).toBe(2);
+		expect(result.validBlocks).toBe(2);
+		expect(result.invalidBlocks).toBe(0);
+	});
+
+	test("should validate kroki-mermaid fences without extra configuration", async () => {
+		const result = await validateFile(examplePath("kroki-diagram.md"));
+		expect(result.totalBlocks).toBe(2);
+		expect(result.validBlocks).toBe(2);
+		expect(result.blocks[0].fence).toBe("kroki-mermaid");
+	});
+
+	test("should report each broken block with an error and line number", async () => {
+		const result = await validateFile(examplePath("broken-diagram.md"));
+		expect(result.totalBlocks).toBe(3);
+		expect(result.invalidBlocks).toBe(3);
+		for (const block of result.blocks) {
+			expect(block.valid).toBe(false);
+			expect(block.error?.raw).toBeString();
+			expect(block.error?.recommendations.length).toBeGreaterThan(0);
+			expect(block.lineNumber).toBeGreaterThan(1);
+		}
+	});
+
+	test("maps parser line numbers to absolute file lines", async () => {
+		const result = await validateFile(examplePath("broken-diagram.md"));
+		const first = result.blocks[0];
+		// Block starts at file line 14; the parse error is on diagram line 2.
+		expect(first.lineNumber).toBe(14);
+		expect(first.error?.lines.diagram).toBe(2);
+		expect(first.error?.lines.file).toBe(15);
+	});
+
+	test("should respect a custom fence list", async () => {
+		const result = await validateFile(examplePath("kroki-diagram.md"), [
+			"mermaid",
+		]);
+		expect(result.totalBlocks).toBe(1);
+		expect(result.blocks[0].fence).toBe("mermaid");
+	});
+});
+
+describe("validateMmdFile", () => {
+	test("should validate a standalone .mmd file", async () => {
+		const result = await validateMmdFile(examplePath("flowchart.mmd"));
+		expect(result.valid).toBe(true);
+		expect(result.blockIndex).toBe(1);
 	});
 });
